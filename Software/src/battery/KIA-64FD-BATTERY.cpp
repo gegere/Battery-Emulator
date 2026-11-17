@@ -71,7 +71,7 @@ void Kia64FDBattery::set_cell_voltage_mv(uint16_t voltage_mV, uint8_t cellNumber
   if (cellNumber >= MAX_AMOUNT_CELLS) {
     return;
   }
-  datalayer.battery.status.cell_voltages_mV[cellNumber] = voltage_mV;
+  datalayer_battery->status.cell_voltages_mV[cellNumber] = voltage_mV;
   cellVoltageReceived[cellNumber] = voltage_mV > 0;
   cellVoltageFrameSeen = true;
 }
@@ -109,22 +109,40 @@ void Kia64FDBattery::handle_215_cell_voltages(const CAN_frame& rx_frame) {
   }
 }
 
+//Used on battery packs which only have the lowprecision values available
+void Kia64FDBattery::set_cell_voltages(uint8_t reading, uint8_t cellNumber) {
+  if ((reading * 20) > 2600) {
+    datalayer_battery->status.cell_voltages_mV[cellNumber] = (reading * 20);
+  }
+}
+
+void Kia64FDBattery::process_cell_voltage_group(const uint8_t* data, uint8_t baseCell) {
+  //Skip any processing if we have highprecision values
+  if (high_precision_cell_voltages) {
+    return;
+  }
+
+  for (int i = 0; i < 32; i++) {
+    set_cell_voltages(data[4 + i], baseCell + i);
+  }
+}
+
 void Kia64FDBattery::set_voltage_minmax_limits() {
 
   uint8_t valid_cell_count = 0;
   for (int i = 0; i < MAX_AMOUNT_CELLS; ++i) {
-    if (datalayer.battery.status.cell_voltages_mV[i] > 0) {
+    if (datalayer_battery->status.cell_voltages_mV[i] > 0) {
       ++valid_cell_count;
     }
   }
   if (valid_cell_count == 96) {
-    datalayer.battery.info.number_of_cells = valid_cell_count;
-    datalayer.battery.info.max_design_voltage_dV = MAX_PACK_VOLTAGE_96S_DV;
-    datalayer.battery.info.min_design_voltage_dV = MIN_PACK_VOLTAGE_96S_DV;
+    datalayer_battery->info.number_of_cells = valid_cell_count;
+    datalayer_battery->info.max_design_voltage_dV = MAX_PACK_VOLTAGE_96S_DV;
+    datalayer_battery->info.min_design_voltage_dV = MIN_PACK_VOLTAGE_96S_DV;
   } else if (valid_cell_count == 108) {
-    datalayer.battery.info.number_of_cells = valid_cell_count;
-    datalayer.battery.info.max_design_voltage_dV = MAX_PACK_VOLTAGE_108S_DV;
-    datalayer.battery.info.min_design_voltage_dV = MIN_PACK_VOLTAGE_108S_DV;
+    datalayer_battery->info.number_of_cells = valid_cell_count;
+    datalayer_battery->info.max_design_voltage_dV = MAX_PACK_VOLTAGE_108S_DV;
+    datalayer_battery->info.min_design_voltage_dV = MIN_PACK_VOLTAGE_108S_DV;
   } else {
     // We are still starting up? Not all cells available.
     set_voltage_limits = false;
@@ -176,7 +194,7 @@ void Kia64FDBattery::update_values() {
   uint8_t valid_cell_count = 0;
 
   for (int i = 0; i < MAX_AMOUNT_CELLS; ++i) {
-    uint16_t v = datalayer.battery.status.cell_voltages_mV[i];
+    uint16_t v = datalayer_battery->status.cell_voltages_mV[i];
     if (cellVoltageReceived[i] && v > 0) {
       ++valid_cell_count;
       if (v < actual_min_mV) {
@@ -189,12 +207,12 @@ void Kia64FDBattery::update_values() {
   }
 
   if (valid_cell_count > 0) {
-    datalayer.battery.status.cell_max_voltage_mV = actual_max_mV;
-    datalayer.battery.status.cell_min_voltage_mV = actual_min_mV;
+    datalayer_battery->status.cell_max_voltage_mV = actual_max_mV;
+    datalayer_battery->status.cell_min_voltage_mV = actual_min_mV;
   } else {
     // No cell data populated yet - fall back to the coarser UDS-reported values
-    datalayer.battery.status.cell_max_voltage_mV = CellVoltMax_mV;
-    datalayer.battery.status.cell_min_voltage_mV = CellVoltMin_mV;
+    datalayer_battery->status.cell_max_voltage_mV = CellVoltMax_mV;
+    datalayer_battery->status.cell_min_voltage_mV = CellVoltMin_mV;
   }
 
   if ((millis64() > INTERVAL_60_S) && !set_voltage_limits) {  // millis64: plain millis() wraps after 49.7 days
@@ -286,22 +304,22 @@ uint16_t Kia64FDBattery::handle_pid(uint16_t pid, uint32_t value, const uint8_t*
       //Frame 28 (c9 00 00 00 00 0b b8) data52-58
       break;
     case POLL_GROUP_2:  //Cellvoltages (Cell 1-32)
-      // process_cell_voltage_group(data, 0);
+      process_cell_voltage_group(data, 0);
       break;
     case POLL_GROUP_3:  //Cellvoltages (Cell 33-64)
-      // process_cell_voltage_group(data, 32);
+      process_cell_voltage_group(data, 32);
       break;
     case POLL_GROUP_4:  //Cellvoltages (Cell 65-96)
-      // process_cell_voltage_group(data, 64);
+      process_cell_voltage_group(data, 64);
       break;
     case POLL_GROUP_A:  //Cellvoltages (Cell 97-128)
-      // process_cell_voltage_group(data, 96);
+      process_cell_voltage_group(data, 96);
       break;
     case POLL_GROUP_B:  //Cellvoltages (Cell 129-160)
-      // process_cell_voltage_group(data, 128);
+      process_cell_voltage_group(data, 128);
       break;
     case POLL_GROUP_C:  //Cellvoltages (Cell 161-192)
-      // process_cell_voltage_group(data, 160);
+      process_cell_voltage_group(data, 160);
       break;
     case POLL_GROUP_5:
       //Frame 0 (10 2e 62 01 05 ff fb 74) //data0-2
@@ -343,8 +361,9 @@ void Kia64FDBattery::handle_incoming_can_frame(CAN_frame rx_frame) {
     case 0x1F5:
       datalayer_battery->status.CAN_battery_still_alive = CAN_STILL_ALIVE;
       break;
-    case 0x215:
+    case 0x215:  //High precision cell voltages - Only present on newer batteries
       datalayer_battery->status.CAN_battery_still_alive = CAN_STILL_ALIVE;
+      high_precision_cell_voltages = true;
       handle_215_cell_voltages(rx_frame);
       break;
       break;
