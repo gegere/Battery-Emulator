@@ -193,6 +193,7 @@ TEST_F(TeslaChargeModeTest, EmitsMeasuredStartupAndSuccessfulChargeProfile) {
   const CAN_frame* frame333 = last_frame_with_id(0x333);
   ASSERT_NE(frame333, nullptr);
   EXPECT_EQ(frame333->data.u8[0], 0x05);
+  EXPECT_EQ(frame333->data.u8[1], 0x30);
 
   const CAN_frame* frame339 = last_frame_with_id(0x339);
   ASSERT_NE(frame339, nullptr);
@@ -236,6 +237,49 @@ TEST_F(TeslaChargeModeTest, EmitsMeasuredStartupAndSuccessfulChargeProfile) {
     EXPECT_EQ(frame3a1->data.u8[6] & 0x0F, 0x00);
     EXPECT_EQ(frame3a1->data.u8[6] >> 4 & 0x01, 0x01);
   }
+}
+
+TEST_F(TeslaChargeModeTest, GensetRequests15AcAmpsForTheWholeChargePortSession) {
+  set_millis64(1000);
+  TeslaBattery battery;
+  battery.setup();
+  datalayer.system.status.inverter_allows_contactor_closing = true;
+  battery.start_charge_mode(Battery::ChargePortProfile::Genset);
+  ASSERT_TRUE(battery.is_charge_mode_active());
+
+  clear_transmitted_frames();
+  call_five_phases(battery, 1100);
+  const CAN_frame* frame333 = last_frame_with_id(0x333);
+  ASSERT_NE(frame333, nullptr);
+  const uint8_t expected_request[] = {0x05, 0x0F, 0x84, 0x07, 0x02};
+  ASSERT_EQ(frame333->DLC, sizeof(expected_request));
+  EXPECT_TRUE(std::equal(std::begin(expected_request), std::end(expected_request), frame333->data.u8));
+
+  // A repeated Standard request must not raise the limit in a Genset session.
+  battery.start_charge_mode();
+  battery.handle_incoming_can_frame(charge_port_inserted_21d());
+  battery.stop_charge_mode();
+  clear_transmitted_frames();
+  call_five_phases(battery, 4500);
+  frame333 = last_frame_with_id(0x333);
+  ASSERT_NE(frame333, nullptr);
+  EXPECT_EQ(frame333->data.u8[0], 0x04);
+  EXPECT_EQ(frame333->data.u8[1], 0x0F);
+
+  set_millis64(4600);
+  battery.handle_incoming_can_frame(charge_handle_pressed_21d());
+  battery.handle_incoming_can_frame(charge_port_latch_disengaging_25d());
+  battery.handle_incoming_can_frame(charge_port_unplugged_21d());
+  battery.handle_incoming_can_frame(stopped_charge_line_264());
+  call_five_phases(battery, 4600);
+  ASSERT_FALSE(battery.is_charge_mode_active());
+
+  battery.start_charge_mode();
+  clear_transmitted_frames();
+  call_five_phases(battery, 4700);
+  frame333 = last_frame_with_id(0x333);
+  ASSERT_NE(frame333, nullptr);
+  EXPECT_EQ(frame333->data.u8[1], 0x30);
 }
 
 TEST_F(TeslaChargeModeTest, ReplaysExact3A1CounterChecksumCycle) {

@@ -2435,12 +2435,12 @@ bool TeslaBattery::is_charge_line_data_valid() {
   return charge_line_frame_received && millis() - last_charge_line_frame_millis <= CHARGE_LINE_RX_TIMEOUT_MS;
 }
 
-void TeslaBattery::start_charge_mode() {
+void TeslaBattery::start_charge_mode(ChargePortProfile profile) {
   if (!charge_mode_supported || charge_mode_active) {
     return;
   }
 
-  charge_mode_active = true;
+  charge_port_profile = profile;
   charge_mode_stop_requested = false;
   charge_port_release_active = false;
   charge_port_connector_observed = false;
@@ -2469,7 +2469,12 @@ void TeslaBattery::start_charge_mode() {
   const uint8_t firstChargeCounter = alternateMux ? 0 : 1;
   frameCounter_TESLA_221 = firstChargeCounter;
   frameCounter_TESLA_3A1 = firstChargeCounter;
-  logging.println("INFO: Tesla experimental charge mode started");
+  charge_mode_active = true;
+  if (charge_port_profile == ChargePortProfile::Genset) {
+    logging.println("INFO: Tesla experimental genset charge mode started with a 15 A AC request");
+  } else {
+    logging.println("INFO: Tesla experimental charge mode started");
+  }
 }
 
 void TeslaBattery::stop_charge_mode() {
@@ -2503,7 +2508,6 @@ void TeslaBattery::stop_charge_mode() {
 }
 
 void TeslaBattery::finish_charge_mode_stop() {
-  charge_mode_active = false;
   charge_mode_stop_requested = false;
   charge_port_release_active = false;
   charge_port_connector_observed = false;
@@ -2522,6 +2526,7 @@ void TeslaBattery::finish_charge_mode_stop() {
   TESLA_118.data.u8[5] = 0x08;
   TESLA_118.data.u8[7] = 0x00;
   generateMuxFrameCounterChecksum(TESLA_118, TESLA_118.data.u8[1] & 0x0F, 8, 4, 0, 8);
+  charge_mode_active = false;
   logging.println(
       "INFO: Tesla connector removed; charge profile handed off to normal inverter operation with contactors requested "
       "closed");
@@ -2841,7 +2846,13 @@ void TeslaBattery::transmit_can(unsigned long currentMillis) {
       } else {
         TESLA_333.data.u8[0] &= static_cast<uint8_t>(~0x01);
       }
-      transmit_can_frame(&TESLA_333);
+      CAN_frame charge_request = TESLA_333;
+      if (charge_port_profile == ChargePortProfile::Genset) {
+        // UI_acChargeCurrentLimit occupies bits 8–14 in whole AC amps. Leave
+        // the captured frame intact for the standard profile and normal operation.
+        charge_request.data.u8[1] = (charge_request.data.u8[1] & 0x80) | GENSET_AC_CURRENT_REQUEST_A;
+      }
+      transmit_can_frame(&charge_request);
     }
 
     if (charge_mode_active && currentMillis - last_received_056_millis > CHARGE_056_RX_TIMEOUT_MS) {

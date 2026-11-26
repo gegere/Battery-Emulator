@@ -82,6 +82,8 @@ extern battery_chemistry_enum user_selected_battery_chemistry;
 // Defines the interface to call battery specific functionality.
 class Battery {
  public:
+  enum class ChargePortProfile { Standard, Genset };
+
   virtual void setup(void) = 0;
   virtual void update_values() = 0;
 
@@ -162,7 +164,7 @@ class Battery {
   virtual void initiate_balancing() {}
   virtual void end_balancing() {}
   virtual void handle_precharge() {}
-  virtual void start_charge_mode() {}
+  virtual void start_charge_mode(ChargePortProfile = ChargePortProfile::Standard) {}
   virtual void stop_charge_mode() {}
 
   // Fake battery only: set this pack's voltage (V) and SOH (%) from its More Battery Info tab

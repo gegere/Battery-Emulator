@@ -1,5 +1,6 @@
 #ifndef TESLA_BATTERY_H
 #define TESLA_BATTERY_H
+#include <atomic>
 #include "../datalayer/datalayer.h"
 #include "../datalayer/datalayer_extended.h"
 #include "CanBattery.h"
@@ -60,7 +61,7 @@ class TeslaBattery : public CanBattery {
   float get_charge_line_current_A() { return charge_line_current_A; }
   float get_charge_line_power_W() { return charge_line_power_W; }
   float get_charge_line_current_limit_A() { return charge_line_current_limit_A; }
-  void start_charge_mode();
+  void start_charge_mode(ChargePortProfile profile = ChargePortProfile::Standard) override;
   void stop_charge_mode();
 
   BatteryHtmlRenderer& get_status_renderer() { return renderer; }
@@ -152,7 +153,10 @@ class TeslaBattery : public CanBattery {
   // capture. Charge mode replaces the overlapping VC/DI frames instead of
   // adding a second producer for the same CAN IDs.
   bool charge_mode_supported = false;
-  bool charge_mode_active = false;
+  // Publish session setup from the web handler before the CAN task sends it.
+  std::atomic<bool> charge_mode_active{false};
+  ChargePortProfile charge_port_profile = ChargePortProfile::Standard;
+  static constexpr uint8_t GENSET_AC_CURRENT_REQUEST_A = 15;
   bool charge_mode_stop_requested = false;
   bool charge_port_release_active = false;
   bool charge_line_measurements_supported = false;

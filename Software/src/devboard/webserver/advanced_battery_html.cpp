@@ -77,6 +77,11 @@ std::vector<BatteryCommand> battery_commands = {
      "will automatically prepare the system to unplug.",
      [](Battery* b) { return b && b->supports_charge_mode() && !b->is_charge_mode_active(); },
      [](Battery* b) { b->start_charge_mode(); }, true},
+    {"startGensetChargeMode", "Prepare to Charge - Genset (15 A request)",
+     "prepare the Tesla charge port with an experimental 15 A AC request? Verify actual AC draw on a supply rated for "
+     "full charger power before using this profile on a generator.",
+     [](Battery* b) { return b && b->supports_charge_mode() && !b->is_charge_mode_active(); },
+     [](Battery* b) { b->start_charge_mode(Battery::ChargePortProfile::Genset); }, true},
     {"stopChargeMode", "Prepare to Unplug (Optional)",
      "manually prepare to unplug while keeping charge mode and the battery contactors active? This is optional: the "
      "physical handle button normally starts this process automatically.",
