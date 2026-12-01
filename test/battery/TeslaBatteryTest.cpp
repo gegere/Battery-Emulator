@@ -457,6 +457,10 @@ TEST_F(TeslaBatteryTest, ContactorFeedbackRequiresARecentKnownBmsState) {
   pack_->update_values();
   EXPECT_TRUE(tesla.bms_contactor_state_valid);
   EXPECT_EQ(tesla.BMS_contactorState, 1);
+  pack_->handle_incoming_can_frame(BmsStatus(3));
+  pack_->update_values();
+  EXPECT_TRUE(tesla.bms_contactor_state_valid);
+  EXPECT_EQ(tesla.BMS_contactorState, 3);
   pack_->handle_incoming_can_frame(BmsStatus(0));
   pack_->update_values();
   EXPECT_FALSE(tesla.bms_contactor_state_valid);

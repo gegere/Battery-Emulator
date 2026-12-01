@@ -733,6 +733,8 @@ void set_battery_attributes(JsonDocument& doc, const DATALAYER_BATTERY_TYPE& bat
     // Absence means the BMS has not provided a recent, recognized state.
     if (tesla.bms_contactor_state_valid) {
       doc["tesla_contactors_closed"] = tesla.BMS_contactorState == 4;
+      // The full BMS state distinguishes an open pack from a transition or fault.
+      doc["tesla_contactor_state"] = tesla.BMS_contactorState;
     }
   }
   if (supports_byd_autocal_metrics(::battery)) {
