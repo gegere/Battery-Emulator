@@ -958,6 +958,10 @@ class TeslaBattery : public CanBattery {
   bool BMS_activeHeatingWorthwhile = false;   //Change to bool
   bool BMS_cpMiaOnHvs = false;                //Change to bool
   uint8_t BMS_contactorState = 0;
+  // Feedback can stop independently of the other CAN traffic from the pack.
+  static constexpr uint64_t FEEDBACK_TIMEOUT_MS = 5000;
+  uint64_t contactor_feedback_expires_ms = 0;
+  uint64_t dc_dc_feedback_expires_ms = 0;
   uint8_t BMS_state = 0;
   uint8_t BMS_hvState = 0;
   uint16_t BMS_isolationResistance = 0;

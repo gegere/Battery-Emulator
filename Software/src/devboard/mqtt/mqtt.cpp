@@ -726,8 +726,14 @@ void set_battery_attributes(JsonDocument& doc, const DATALAYER_BATTERY_TYPE& bat
         datalayer.battery_settings.user_settings_limit_discharge));
   }
   if (battery_index == 1 && supports_tesla_dcdc_metrics(::battery)) {
-    doc["dc_dc_current"] = static_cast<float>(datalayer_extended.tesla.battery_dcdcLvOutputCurrent) * 0.1f;
-    doc["dc_dc_voltage"] = static_cast<float>(datalayer_extended.tesla.battery_dcdcLvBusVolt) * 0.01f;
+    const auto& tesla = datalayer_extended.tesla;
+    doc["dc_dc_current"] = static_cast<float>(tesla.battery_dcdcLvOutputCurrent) * 0.1f;
+    doc["dc_dc_voltage"] = static_cast<float>(tesla.battery_dcdcLvBusVolt) * 0.01f;
+    doc["dc_dc_data_valid"] = tesla.dc_dc_data_valid;
+    // Absence means the BMS has not provided a recent, recognized state.
+    if (tesla.bms_contactor_state_valid) {
+      doc["tesla_contactors_closed"] = tesla.BMS_contactorState == 4;
+    }
   }
   if (supports_byd_autocal_metrics(::battery)) {
     const DATALAYER_INFO_BYDATTO3& byd =

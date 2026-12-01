@@ -411,6 +411,7 @@ struct DATALAYER_INFO_TESLA {
   uint16_t battery_dcdcLvBusVolt;
   uint16_t battery_dcdcHvBusVolt;
   int16_t battery_dcdcLvOutputCurrent;
+  bool dc_dc_data_valid;
   uint16_t battery_nominal_full_pack_energy;
   uint16_t battery_nominal_full_pack_energy_m0;
   uint16_t battery_nominal_energy_remaining;
@@ -548,6 +549,7 @@ struct DATALAYER_INFO_TESLA {
   uint8_t BMS_flowRequest;
   uint8_t BMS_uiChargeStatus;
   uint8_t BMS_contactorState;
+  bool bms_contactor_state_valid;
   uint8_t BMS_state;
   uint8_t BMS_hvState;
   uint8_t BMS_notEnoughPowerForHeatPump;

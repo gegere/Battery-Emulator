@@ -10,6 +10,7 @@
 #include "../datalayer/datalayer_extended.h"  //For Advanced Battery Insights webpage
 #include "../devboard/utils/events.h"
 #include "../devboard/utils/logging.h"
+#include "../devboard/utils/millis64.h"
 
 /* Credits: */
 /* Some of the original CAN frame parsing code below comes from Per Carlen's bms_comms_tesla_model3.py (https://gitlab.com/pelle8/batt2gen24/) */
@@ -683,6 +684,8 @@ void TeslaBattery::
   datalayer_tesla->battery_dcdcLvBusVolt = battery_dcdcLvBusVolt;
   datalayer_tesla->battery_dcdcHvBusVolt = battery_dcdcHvBusVolt;
   datalayer_tesla->battery_dcdcLvOutputCurrent = battery_dcdcLvOutputCurrent;
+  const uint64_t now_ms = millis64();
+  datalayer_tesla->dc_dc_data_valid = now_ms < dc_dc_feedback_expires_ms;
   //0x352
   datalayer_tesla->BMS352_mux = BMS352_mux;
   datalayer_tesla->battery_nominal_full_pack_energy = battery_nominal_full_pack_energy;
@@ -737,6 +740,8 @@ void TeslaBattery::
   //0x212
   datalayer_tesla->BMS_isolationResistance = BMS_isolationResistance;
   datalayer_tesla->BMS_contactorState = BMS_contactorState;
+  datalayer_tesla->bms_contactor_state_valid =
+      now_ms < contactor_feedback_expires_ms && BMS_contactorState >= 1 && BMS_contactorState <= 6;
   datalayer_tesla->BMS_state = BMS_state;
   datalayer_tesla->BMS_hvState = BMS_hvState;
   datalayer_tesla->BMS_uiChargeStatus = BMS_uiChargeStatus;
@@ -1427,6 +1432,9 @@ void TeslaBattery::handle_incoming_can_frame(CAN_frame rx_frame) {
       battery_fcLinkAllowedToEnergize = ((rx_frame.data.u8[5] >> 4) & (0x03U));     //44|2@1+ (1,0) [0|2] ""  Receiver
       break;
     case 0x212:  //530 BMS_status: 8
+      if (rx_frame.DLC < 8) {
+        break;
+      }
       datalayer_battery->status.CAN_battery_still_alive = CAN_STILL_ALIVE;
       BMS_hvacPowerRequest = (rx_frame.data.u8[0] & (0x01U));
       BMS_notEnoughPowerForDrive = ((rx_frame.data.u8[0] >> 1) & (0x01U));
@@ -1438,6 +1446,7 @@ void TeslaBattery::handle_incoming_can_frame(CAN_frame rx_frame) {
       BMS_contactorState = (rx_frame.data.u8[1] &
                             (0x07U));  //0 "SNA" 1 "OPEN" 2 "OPENING" 3 "CLOSING" 4 "CLOSED" 5 "WELDED" 6 "BLOCKED" ;
       battery_contactor = BMS_contactorState;
+      contactor_feedback_expires_ms = millis64() + FEEDBACK_TIMEOUT_MS;
       //BMS_state = // Original code from older DBCs
       //((rx_frame.data.u8[1] >> 3) &
       //(0x0FU));  //0 "STANDBY" 1 "DRIVE" 2 "SUPPORT" 3 "CHARGE" 4 "FEIM" 5 "CLEAR_FAULT" 6 "FAULT" 7 "WELD" 8 "TEST" 9 "SNA" ;
@@ -1748,7 +1757,11 @@ void TeslaBattery::handle_incoming_can_frame(CAN_frame rx_frame) {
                                       0.128;  //48|14@1+ (0.128,0) [0|2096.9] "A"  //Example 430? * 0.128 = 55.4?
       break;
     case 0x2b4:  //PCS_dcdcRailStatus: DLC 5 up to firmware 2023.2.12, DLC 6 from 2023.6.11
+      if (rx_frame.DLC < 5) {
+        break;
+      }
       datalayer_battery->status.CAN_battery_still_alive = CAN_STILL_ALIVE;
+      dc_dc_feedback_expires_ms = millis64() + FEEDBACK_TIMEOUT_MS;
       older_firmware = (rx_frame.DLC < 6);
       if (older_firmware) {
         battery_dcdcLvBusVolt = (((rx_frame.data.u8[1] & 0x03) << 8) | rx_frame.data.u8[0]) * 125u /

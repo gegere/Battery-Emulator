@@ -8,6 +8,7 @@
 #include "../../Software/src/datalayer/datalayer_extended.h"
 #include "../../Software/src/devboard/utils/events.h"
 #include "../../Software/src/devboard/utils/types.h"
+#include "Arduino.h"
 
 // Host tests for the Model 3/Y and newer S/X driver (TeslaBattery).
 //
@@ -427,6 +428,68 @@ TEST_F(TeslaBatteryTest, ContactorStatePublishesTheDcBusAndAWeldLatch) {
   pack_->update_values();
   EXPECT_TRUE(datalayer.system.status.dc_bus_live);
   EXPECT_EQ(EventState(EVENT_CONTACTOR_WELDED), EVENT_STATE_ACTIVE_LATCHED);
+}
+
+TEST_F(TeslaBatteryTest, ContactorFeedbackRequiresARecentKnownBmsState) {
+  auto& tesla = datalayer_extended.tesla;
+  set_millis64(0);
+  pack_->update_values();
+  EXPECT_FALSE(tesla.bms_contactor_state_valid);
+
+  pack_->handle_incoming_can_frame(BmsStatus(4));
+  pack_->update_values();
+  ASSERT_TRUE(tesla.bms_contactor_state_valid);
+  EXPECT_EQ(tesla.BMS_contactorState, 4);
+
+  set_millis64(4999);
+  auto truncated = BmsStatus(1);
+  truncated.DLC = 7;
+  pack_->handle_incoming_can_frame(truncated);
+  pack_->update_values();
+  EXPECT_TRUE(tesla.bms_contactor_state_valid);
+  EXPECT_EQ(tesla.BMS_contactorState, 4);
+
+  set_millis64(5000);
+  pack_->update_values();
+  EXPECT_FALSE(tesla.bms_contactor_state_valid);
+
+  pack_->handle_incoming_can_frame(BmsStatus(1));
+  pack_->update_values();
+  EXPECT_TRUE(tesla.bms_contactor_state_valid);
+  EXPECT_EQ(tesla.BMS_contactorState, 1);
+  pack_->handle_incoming_can_frame(BmsStatus(0));
+  pack_->update_values();
+  EXPECT_FALSE(tesla.bms_contactor_state_valid);
+}
+
+TEST_F(TeslaBatteryTest, DcDcFeedbackExpiresAndRejectsShortFrames) {
+  auto& tesla = datalayer_extended.tesla;
+  set_millis64(0);
+  pack_->update_values();
+  EXPECT_FALSE(tesla.dc_dc_data_valid);
+
+  auto rail = Frame(0x2B4);
+  rail.DLC = 6;
+  rail.data.u8[0] = 0x46;
+  rail.data.u8[1] = 0x05;  // 1350 centivolts
+  pack_->handle_incoming_can_frame(rail);
+  pack_->update_values();
+  EXPECT_TRUE(tesla.dc_dc_data_valid);
+  EXPECT_EQ(tesla.battery_dcdcLvBusVolt, 1350);
+
+  set_millis64(5000);
+  rail.DLC = 4;
+  pack_->handle_incoming_can_frame(rail);
+  pack_->update_values();
+  EXPECT_FALSE(tesla.dc_dc_data_valid);
+
+  rail.DLC = 5;
+  rail.data.u8[0] = 0x40;
+  rail.data.u8[1] = 0x01;  // 320 counts at 0.0390625 V
+  pack_->handle_incoming_can_frame(rail);
+  pack_->update_values();
+  EXPECT_TRUE(tesla.dc_dc_data_valid);
+  EXPECT_EQ(tesla.battery_dcdcLvBusVolt, 1250);
 }
 
 // Still-alive, an opened HVIL, the pyro window, and the 12 V rail. 0x001 is
