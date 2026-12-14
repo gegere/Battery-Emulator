@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -35,7 +36,7 @@ jobs:
     - name: Run unit tests
       run: |
         cd test/build
-        ctest
+        ctest --output-on-failure --no-tests=error
 
     # ctest is not enough on its own. test/CMakeLists.txt uses
     # gtest_discover_tests(), which registers every case as its own ctest test,

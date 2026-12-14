@@ -37,6 +37,12 @@ jobs:
             pio_env: "waveshare_330"
           - board_name: "DFRobot Edge101"
             pio_env: "dfrobot_edge101_330"
+          # A Unified image names the flash size it is built for, as _<n>M, and the
+          # web installer offers it the board files of boards with that much flash.
+          # Another size is another entry, with a PlatformIO environment of its own
+          # for that size's partition table.
+          - board_name: "Unified ESP32-S3_16M"
+            pio_env: "unified_esp32s3"
 
     steps:
     - uses: actions/checkout@v7
@@ -57,6 +63,7 @@ jobs:
     
     - name: Try env cache
       id: env-cache
+      if: inputs.release_version == ''
       uses: actions/cache/restore@v6
       with:
         path: |
@@ -213,7 +220,7 @@ jobs:
 
     # Only save env cache if it was a miss.
     - name: Save env cache
-      if: steps.env-cache.outputs.cache-hit != 'true'
+      if: inputs.release_version == '' && steps.env-cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: |

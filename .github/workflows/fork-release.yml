@@ -1,0 +1,94 @@
+name: Publish gegere firmware release
+
+on:
+  push:
+    tags: ['v*-dev']
+
+permissions: {}
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    if: github.repository == 'gegere/Battery-Emulator'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/unit-tests.yml
+
+  build:
+    if: github.repository == 'gegere/Battery-Emulator'
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/compile-common-image.yml
+    with:
+      release_version: ${{ github.ref_name }}
+
+  publish:
+    needs: [tests, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Download firmware
+        uses: actions/download-artifact@v8
+        with:
+          pattern: '*.bin'
+          path: output
+          merge-multiple: true
+
+      - name: Verify firmware and write checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+-dev", tag):
+              raise SystemExit(f"Unexpected development release tag {tag!r}")
+          directory = Path("output")
+          ota = sorted(directory.glob(f"BE_{tag}_*.ota.bin"))
+          factory = sorted(directory.glob(f"BE_{tag}_*.factory.bin"))
+          if directory / f"BE_{tag}_LilygoT-2CAN.ota.bin" not in ota:
+              raise SystemExit("The LilyGO T-2CAN OTA image is missing")
+          if {file.name.removesuffix(".ota.bin") for file in ota} != {
+              file.name.removesuffix(".factory.bin") for file in factory
+          } or set(directory.iterdir()) != set(ota + factory):
+              raise SystemExit("Release assets do not contain matching OTA and factory images")
+
+          for image in ota:
+              data = image.read_bytes()
+              if data[:1] != b"\xe9" or data[48:80].split(b"\0")[0] != tag.encode():
+                  raise SystemExit(f"ESP image header or SDK version mismatch in {image.name}")
+              runtime_version = b"BEVR" + tag.encode() + b"\0"
+              if data[288 : 288 + len(runtime_version)] != runtime_version:
+                  raise SystemExit(f"Runtime version mismatch in {image.name}")
+              if hashlib.sha256(data[:-32]).digest() != data[-32:]:
+                  raise SystemExit(f"ESP image hash mismatch in {image.name}")
+              merged = image.with_suffix("").with_suffix(".factory.bin").read_bytes()
+              if merged[0x10000 : 0x10000 + len(data)] != data:
+                  raise SystemExit(f"Factory image payload mismatch for {image.name}")
+
+          sums = [f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.name}"
+                  for file in sorted(ota + factory)]
+          (directory / "SHA256SUMS.txt").write_text("\n".join(sums) + "\n")
+          PY
+
+      - name: Publish the tested fork release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          upstream="${TAG%-dev}"
+          printf 'Merges [upstream %s](https://github.com/dalathegreat/Battery-Emulator/releases/tag/%s) into the gegere fork, including the Tesla contactor MQTT changes.\n\n' \
+            "$upstream" "$upstream" > release-notes.md
+          printf 'For an existing LilyGO T-2CAN installation, use `BE_%s_LilygoT-2CAN.ota.bin` during a maintenance window. SHA-256 checksums are included for all assets.\n' \
+            "$TAG" >> release-notes.md
+          gh release create "$TAG" output/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --prerelease --latest=false --title "Battery Emulator $TAG" \
+            --notes-file release-notes.md
