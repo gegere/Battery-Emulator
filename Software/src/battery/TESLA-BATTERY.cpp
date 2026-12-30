@@ -425,7 +425,7 @@ uint32_t TeslaBattery::remaining_Wh(uint16_t real_soc, uint32_t nominal_full_x10
                                     uint32_t total_capacity_Wh) {
   const bool full_known = energy_x10_plausible(static_cast<uint16_t>(nominal_full_x10));
   if (full_known && nominal_remaining_Wh > 0) {
-    return nominal_remaining_Wh;
+    return nominal_remaining_Wh < total_capacity_Wh ? nominal_remaining_Wh : total_capacity_Wh;  // not above the total
   }
   const uint32_t base_Wh = full_known ? nominal_full_x10 * 100 : total_capacity_Wh;
   return static_cast<uint32_t>((static_cast<double>(real_soc) / 10000) * base_Wh);
@@ -488,9 +488,15 @@ void TeslaBattery::
   datalayer_tesla->soh_estimate_known =
       apply_soh_estimate(datalayer_battery->status, nominal_full_x10, battery_beginning_of_life);
 
-  // Total capacity: capacity when new (0x392 or 0x292), else the obsolete GTW setting (fallback_total_capacity_Wh)
-  datalayer_battery->info.total_capacity_Wh =
-      energy_x10_plausible(battery_beginning_of_life) ? battery_beginning_of_life * 100UL : fallback_total_capacity_Wh;
+  // Total capacity: the current full energy, as the remaining energy is. Else the capacity when new
+  // (0x392 or 0x292), else the obsolete GTW setting. The capacity when new stays the SOH reference.
+  if (nominal_full_x10 > 0) {
+    datalayer_battery->info.total_capacity_Wh = nominal_full_x10 * 100UL;
+  } else if (energy_x10_plausible(battery_beginning_of_life)) {
+    datalayer_battery->info.total_capacity_Wh = battery_beginning_of_life * 100UL;
+  } else {
+    datalayer_battery->info.total_capacity_Wh = fallback_total_capacity_Wh;
+  }
 
   soc_hold.update(datalayer_battery->status.CAN_battery_still_alive > 0, battery_index);
   datalayer_battery->status.real_soc = soc_hold.real_soc();  //SOC range 0-100.0 -> 100.00
@@ -1529,10 +1535,14 @@ void TeslaBattery::handle_incoming_can_frame(CAN_frame rx_frame) {
       datalayer_battery->status.CAN_battery_still_alive = CAN_STILL_ALIVE;
       battery_volts = ((rx_frame.data.u8[1] << 8) | rx_frame.data.u8[0]) *
                       0.1;  //0|16@1+ (0.01,0) [0|655.35] "V"  //Example 37030mv * 0.01 = 3703dV
-      battery_amps =
-          ((rx_frame.data.u8[3] << 8) |
-           rx_frame.data.u8
-               [2]);  //SmoothBattCurrent : 16|16@1- (-0.1,0) [-3276.7|3276.7] "A"//Example 65492 (-4.3A) OR 225 (22.5A)
+      {
+        //SmoothBattCurrent : 16|16@1- (-0.1,0) [-3276.7|3276.7] "A"//Example 65492 (-4.3A) OR 225 (22.5A)
+        const int16_t amps = (int16_t)((rx_frame.data.u8[3] << 8) | rx_frame.data.u8[2]);
+        // 0x8000 is SNA (no current reading): keep the last valid current, 0 before the first one
+        if (amps != INT16_MIN) {
+          battery_amps = amps;
+        }
+      }
       battery_raw_amps =
           ((rx_frame.data.u8[5] << 8) | rx_frame.data.u8[4]) * -0.05 +
           822;  //RawBattCurrent : 32|16@1- (-0.05,822) [-1138.35|2138.4] "A"  //Example 10425 * -0.05 = ?

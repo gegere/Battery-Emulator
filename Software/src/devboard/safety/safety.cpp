@@ -27,6 +27,7 @@ bool emulator_pause_request_ON = false;
 bool emulator_pause_CAN_send_ON = false;
 bool allowed_to_send_CAN = true;
 static uint32_t emulator_restart_request_millis = 0;
+static uint32_t pause_requests = 0;  // Every pause request since boot, from whoever made it
 
 //component detection
 bool battery_detected = false;
@@ -445,7 +446,7 @@ void update_machineryprotection(uint32_t currentMillis) {
 
     // Battery is fully charged. Dont allow any more power into it
     // Normally the BMS will send 0W allowed, but this acts as an additional layer of safety
-    if (datalayer.aggregate.reported_soc == 10000 || datalayer.aggregate.real_soc == 10000 ||
+    if (datalayer.aggregate.reported_soc >= 10000 || datalayer.aggregate.real_soc >= 10000 ||
         bms_full)  //Either Scaled OR Real SOC% value is 100.00%, or the BMS says so
     {
       if (!battery_full_event_fired) {
@@ -685,6 +686,13 @@ void update_machineryprotection(uint32_t currentMillis) {
   }
 }
 
+// Set or clear any events that are based on state flags. This can be called to
+// ensure that the events stay active even after clears.
+void sync_state_events() {
+  set_or_clear_event(EVENT_EQUIPMENT_STOP, datalayer.system.info.equipment_stop_active, 1);
+  set_or_clear_event(EVENT_PAUSE_BEGIN, emulator_pause_request_ON, 1);
+}
+
 //battery pause status begin
 void setBatteryPause(bool pause_battery, bool pause_CAN, EquipmentStop equipment_stop, bool store_settings) {
   DEBUG_PRINTF("Battery pause sequence %d %d %d %d\n", pause_battery, pause_CAN, equipment_stop, store_settings);
@@ -695,21 +703,17 @@ void setBatteryPause(bool pause_battery, bool pause_CAN, EquipmentStop equipment
     if (store_settings) {
       store_settings_equipment_stop();
     }
-
-    set_event(EVENT_EQUIPMENT_STOP, 1);
   } else if (equipment_stop == RESUME && datalayer.system.info.equipment_stop_active) {
     datalayer.system.info.equipment_stop_active = false;
     if (store_settings) {
       store_settings_equipment_stop();
     }
-    clear_event(EVENT_EQUIPMENT_STOP);
   }
 
   emulator_pause_CAN_send_ON = pause_CAN;
 
   if (pause_battery) {
-
-    set_event(EVENT_PAUSE_BEGIN, 1);
+    pause_requests++;
     emulator_pause_request_ON = true;
     emulator_pause_status = PAUSING;
     datalayer.battery.status.max_discharge_power_W = 0;
@@ -724,16 +728,25 @@ void setBatteryPause(bool pause_battery, bool pause_CAN, EquipmentStop equipment
     }
 
   } else {
-    clear_event(EVENT_PAUSE_BEGIN);
-    set_event(EVENT_PAUSE_END, 0);
     emulator_pause_request_ON = false;
     emulator_pause_CAN_send_ON = false;
     emulator_pause_status = RESUMING;
+  }
+
+  sync_state_events();  // Apply any pause/equipment-stop
+
+  if (!pause_battery) {
+    // PAUSE_END is a one-shot notice for the log
+    set_event(EVENT_PAUSE_END, 0);
     clear_event(EVENT_PAUSE_END);
   }
 
   //immediate check if we can send CAN messages
   update_pause_state();
+}
+
+uint32_t battery_pause_requests() {
+  return pause_requests;
 }
 
 void graceful_restart() {
